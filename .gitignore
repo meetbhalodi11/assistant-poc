@@ -1,0 +1,10 @@
+# macOS
+.DS_Store
+
+# Python
+pipeline/.venv/
+__pycache__/
+*.pyc
+
+# Angular build output and dependencies are ignored in assistant-ui/.gitignore.
+# The root dist/ folder is NOT ignored: dist/knowledge.chpack is the shipped pack.

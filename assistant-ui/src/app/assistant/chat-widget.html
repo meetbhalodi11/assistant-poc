@@ -1,0 +1,160 @@
+@if (open()) {
+  <section
+    class="panel"
+    role="dialog"
+    aria-label="Projector assistant"
+    (dragenter)="onDragEnter($event)"
+    (dragover)="onDragOver($event)"
+    (dragleave)="onDragLeave()"
+    (drop)="onDrop($event)"
+  >
+    <header class="head">
+      <div class="title">
+        <strong>Projector assistant</strong>
+        <span class="sub">
+          @switch (assistant.status()) {
+            @case ('ready') { {{ assistant.manifest()?.name }} }
+            @case ('loading') { {{ assistant.statusText() }} }
+            @case ('needs-files') { Add the model and knowledge pack }
+            @case ('error') { Could not start }
+            @default { Starting… }
+          }
+        </span>
+      </div>
+      <button class="icon" type="button" aria-label="Settings" (click)="showSettings.set(!showSettings())">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.6" /><circle cx="12" cy="12" r="1.6" /><circle cx="19" cy="12" r="1.6" /></svg>
+      </button>
+      <button class="icon" type="button" aria-label="Close" (click)="toggle()">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+      </button>
+    </header>
+
+    @if (assistant.notice()) {
+      <div class="notice" role="alert">
+        <span>{{ assistant.notice() }}</span>
+        <button type="button" aria-label="Dismiss" (click)="assistant.dismissNotice()">×</button>
+      </div>
+    }
+
+    @if (showSettings()) {
+      <div class="settings">
+        <dl>
+          <dt>Chat model</dt>
+          <dd>{{ assistant.model() ? assistant.model()!.name + ' · ' + formatSize(assistant.model()!.size) : 'not added' }}</dd>
+          <dt>Knowledge pack</dt>
+          <dd>
+            @if (assistant.manifest(); as m) {
+              {{ m.name }} · {{ m.chunkCount }} pieces · built {{ m.createdAt.slice(0, 10) }}
+            } @else {
+              {{ assistant.packFile()?.name ?? 'not added' }}
+            }
+          </dd>
+          <dt>Browser</dt>
+          <dd>
+            WebGPU {{ assistant.environment.webgpu ? 'supported' : 'not available (CPU only)' }} ·
+            CPU {{ assistant.multithread() ? 'multi-thread' : 'single thread' }}
+            @if (!assistant.environment.secureContext) { · plain HTTP }
+          </dd>
+          @if (assistant.probeSimilarity() !== null) {
+            <dt>Search check</dt>
+            <dd>{{ assistant.probeSimilarity()!.toFixed(4) }} (must be ≥ 0.98)</dd>
+          }
+        </dl>
+        <div class="actions">
+          <button type="button" (click)="pickFiles()">Replace files…</button>
+          <button type="button" (click)="clear()" [disabled]="assistant.busy()">Clear conversation</button>
+          <button type="button" class="danger" (click)="forget()">Remove saved files</button>
+        </div>
+      </div>
+    }
+
+    <div class="body">
+      @switch (assistant.status()) {
+        @case ('ready') {
+          <div class="messages" #messageList>
+            @if (!assistant.messages().length) {
+              <div class="empty">
+                <p>Ask anything about the projector. Answers come only from the knowledge pack.</p>
+                @for (q of examples; track q) {
+                  <button type="button" class="chip" (click)="send(q)">{{ q }}</button>
+                }
+              </div>
+            }
+            @for (m of assistant.messages(); track m.id) {
+              <div class="msg" [class.user]="m.role === 'user'" [class.bot]="m.role === 'assistant'">
+                @if (m.pending && !m.text) {
+                  <span class="typing" aria-label="Thinking"><i></i><i></i><i></i></span>
+                } @else {
+                  <div class="text">{{ m.text }}</div>
+                }
+                @if (m.sources?.length) {
+                  <ul class="sources">
+                    @for (s of m.sources; track s.n) {
+                      <li>
+                        <details>
+                          <summary>[{{ s.n }}] {{ s.section }} · p. {{ s.page }}</summary>
+                          <div class="source-text">{{ s.text }}</div>
+                        </details>
+                      </li>
+                    }
+                  </ul>
+                }
+                @if (m.stats) {
+                  <div class="stats">{{ m.stats }}</div>
+                }
+              </div>
+            }
+          </div>
+        }
+        @case ('loading') {
+          <div class="center">
+            <span class="spinner" aria-hidden="true"></span>
+            <p>{{ assistant.statusText() }}</p>
+          </div>
+        }
+        @default {
+          <div class="dropzone" [class.active]="dragging()">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0l-4 4m4-4l4 4M4 16v3a1 1 0 001 1h14a1 1 0 001-1v-3" /></svg>
+            <p><strong>Drop the assistant files here</strong></p>
+            <ul class="checklist">
+              <li [class.ok]="assistant.model()">Chat model (.gguf, e.g. Qwen3-0.6B-Q4_0){{ assistant.model() ? ' · ' + assistant.model()!.name : '' }}</li>
+              <li [class.ok]="assistant.packFile()">Knowledge pack (.chpack){{ assistant.packFile() ? ' · ' + assistant.packFile()!.name : '' }}</li>
+            </ul>
+            <button type="button" (click)="pickFiles()">Choose files…</button>
+            <p class="hint">Files stay in this browser. You only add them once per projector.</p>
+          </div>
+        }
+      }
+      @if (dragging() && assistant.status() === 'ready') {
+        <div class="drop-overlay">Drop to replace the model or pack</div>
+      }
+    </div>
+
+    @if (assistant.ready()) {
+      <footer class="composer">
+        <textarea
+          rows="1"
+          placeholder="Ask about the projector…"
+          aria-label="Your question"
+          [value]="draft()"
+          (input)="draft.set($any($event.target).value)"
+          (keydown)="onKeydown($event)"
+        ></textarea>
+        @if (assistant.busy()) {
+          <button type="button" class="send" (click)="assistant.stop()">Stop</button>
+        } @else {
+          <button type="button" class="send" [disabled]="!draft().trim()" (click)="send()">Ask</button>
+        }
+      </footer>
+    }
+    <input #fileInput type="file" multiple accept=".gguf,.chpack" hidden (change)="onPicked($event)" />
+  </section>
+}
+
+<button class="launcher" type="button" [attr.aria-label]="open() ? 'Close assistant' : 'Open assistant'" (click)="toggle()">
+  @if (open()) {
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+  } @else {
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z" /></svg>
+  }
+</button>
